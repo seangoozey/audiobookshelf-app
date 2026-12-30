@@ -55,6 +55,7 @@ class PlayerListener(var playerNotificationService:PlayerNotificationService) : 
     }
 
     lazyIsPlaying = isPlaying
+    if (isPlaying) playerNotificationService.currentPlaybackSession?.let { playerNotificationService.resumePlayer.played(it) }
 
     // Update widget
     DeviceManager.widgetUpdater?.onPlayerChanged(playerNotificationService)

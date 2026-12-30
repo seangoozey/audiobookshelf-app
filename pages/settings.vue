@@ -74,6 +74,18 @@
       <p class="pl-4">{{ $strings.LabelReopenLastPlayedItem }}</p>
       <span class="material-symbols text-xl ml-2" @click.stop="showInfo('reopenLastPlayedItem')">info</span>
     </div>
+    <div v-if="!isiOS" class="flex items-center py-3">
+      <ui-toggle-switch v-model="settings.restoreAndroidAuto" @input="saveSettings" />
+      <p class="pl-4">{{ $strings.LabelRestoreAndroidAuto }}</p>
+    </div>
+    <div v-if="!isiOS && (settings.reopenLastPlayedItem || settings.restoreAndroidAuto)" class="py-3">
+      <label for="resume-target">{{ $strings.LabelResumeTarget }}</label>
+      <select id="resume-target" v-model="settings.resumeTarget" class="block w-full mt-2 p-2 bg-primary text-white rounded" @change="saveSettings">
+        <option value="anywhere">{{ $strings.LabelPlayedAnywhere }}</option>
+        <option value="played">{{ $strings.LabelPlayedHere }}</option>
+        <option value="opened">{{ $strings.LabelOpenedHere }}</option>
+      </select>
+    </div>
 
     <!-- Sleep timer settings -->
     <template v-if="!isiOS">
@@ -231,7 +243,9 @@ export default {
         streamingUsingCellular: 'ALWAYS',
         androidAutoBrowseLimitForGrouping: 100,
         androidAutoBrowseSeriesSequenceOrder: 'ASC',
-        reopenLastPlayedItem: false
+        reopenLastPlayedItem: false,
+        restoreAndroidAuto: false,
+        resumeTarget: 'anywhere'
       },
       theme: 'dark',
       lockCurrentOrientation: false,
@@ -688,6 +702,8 @@ export default {
       this.settings.androidAutoBrowseLimitForGrouping = deviceSettings.androidAutoBrowseLimitForGrouping
       this.settings.androidAutoBrowseSeriesSequenceOrder = deviceSettings.androidAutoBrowseSeriesSequenceOrder || 'ASC'
       this.settings.reopenLastPlayedItem = !!deviceSettings.reopenLastPlayedItem
+      this.settings.restoreAndroidAuto = !!deviceSettings.restoreAndroidAuto
+      this.settings.resumeTarget = deviceSettings.resumeTarget || 'anywhere'
     },
     async init() {
       this.loading = true

@@ -19,19 +19,7 @@ class MediaSessionCallback(var playerNotificationService:PlayerNotificationServi
 
   override fun onPrepare() {
     Log.d(tag, "ON PREPARE MEDIA SESSION COMPAT")
-    if (playerNotificationService.prepareLastPlaybackSession(false)) return
-    playerNotificationService.mediaManager.getFirstItem()?.let { li ->
-      playerNotificationService.mediaManager.play(li, null, playerNotificationService.getPlayItemRequestPayload(false)) {
-        if (it == null) {
-          Log.e(tag, "Failed to play library item")
-        } else {
-          val playbackRate = playerNotificationService.mediaManager.getSavedPlaybackRate()
-          Handler(Looper.getMainLooper()).post {
-            playerNotificationService.preparePlayer(it,true, playbackRate)
-          }
-        }
-      }
-    }
+    playerNotificationService.resumePlayer.prepare()
   }
 
   override fun onPlay() {
@@ -40,11 +28,13 @@ class MediaSessionCallback(var playerNotificationService:PlayerNotificationServi
   }
 
   override fun onPrepareFromSearch(query: String?, extras: Bundle?) {
+    playerNotificationService.resumePlayer.cancel()
     Log.d(tag, "ON PREPARE FROM SEARCH $query")
     super.onPrepareFromSearch(query, extras)
   }
 
   override fun onPlayFromSearch(query: String?, extras: Bundle?) {
+    playerNotificationService.resumePlayer.cancel()
     Log.d(tag, "ON PLAY FROM SEARCH $query")
     playerNotificationService.mediaManager.getFromSearch(query)?.let { li ->
       playerNotificationService.mediaManager.play(li, null, playerNotificationService.getPlayItemRequestPayload(false)) {
@@ -110,24 +100,15 @@ class MediaSessionCallback(var playerNotificationService:PlayerNotificationServi
   }
 
   override fun onPlayFromMediaId(mediaId: String?, extras: Bundle?) {
+    if (mediaId.isNullOrEmpty()) return playerNotificationService.playOrResumeLastSession()
+    playerNotificationService.resumePlayer.cancel()
     Log.d(tag, "ON PLAY FROM MEDIA ID $mediaId")
     val libraryItemWrapper: LibraryItemWrapper?
     var podcastEpisode: PodcastEpisode? = null
 
-    if (mediaId.isNullOrEmpty()) {
-      libraryItemWrapper = playerNotificationService.mediaManager.getFirstItem()
-    } else {
-      val libraryItemWithEpisode = playerNotificationService.mediaManager.getPodcastWithEpisodeByEpisodeId(mediaId)
-      if (libraryItemWithEpisode != null) {
-        libraryItemWrapper = libraryItemWithEpisode.libraryItemWrapper
-        podcastEpisode = libraryItemWithEpisode.episode
-      } else {
-        libraryItemWrapper = playerNotificationService.mediaManager.getById(mediaId)
-        if (libraryItemWrapper == null) {
-          Log.e(tag, "onPlayFromMediaId: Media item not found $mediaId")
-        }
-      }
-    }
+    val selection = playerNotificationService.mediaManager.getPodcastWithEpisodeByEpisodeId(mediaId)
+    libraryItemWrapper = selection?.libraryItemWrapper ?: playerNotificationService.mediaManager.getById(mediaId)
+    podcastEpisode = selection?.episode
 
     libraryItemWrapper?.let { li ->
       playerNotificationService.mediaManager.play(li, podcastEpisode, playerNotificationService.getPlayItemRequestPayload(false)) {

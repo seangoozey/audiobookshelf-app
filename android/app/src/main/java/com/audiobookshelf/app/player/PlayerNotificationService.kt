@@ -188,6 +188,7 @@ class PlayerNotificationService : MediaBrowserServiceCompat() {
 
   // detach player
   override fun onDestroy() {
+    resumePlayer.cancel()
     try {
       val connectivityManager =
               getSystemService(ConnectivityManager::class.java) as ConnectivityManager
@@ -423,8 +424,10 @@ class PlayerNotificationService : MediaBrowserServiceCompat() {
   fun preparePlayer(
           playbackSession: PlaybackSession,
           playWhenReady: Boolean,
-          playbackRate: Float?
+          playbackRate: Float?,
+          restoring: Boolean = false
   ) {
+    resumePlayer.cancel()
     if (!isStarted) {
       Log.i(tag, "preparePlayer: foreground service not started - Starting service --")
       Intent(ctx, PlayerNotificationService::class.java).also { intent ->
@@ -438,7 +441,7 @@ class PlayerNotificationService : MediaBrowserServiceCompat() {
             tag,
             "Prepare Player Session Current Time=${playbackSession.currentTime}, Duration=${playbackSession.duration}"
     )
-    if (playbackSession.duration - playbackSession.currentTime < 5) {
+    if (!restoring && playbackSession.duration - playbackSession.currentTime < 5) {
       Log.d(tag, "Prepare Player Session is finished, so restart it")
       playbackSession.currentTime = 0.0
     }
@@ -467,6 +470,7 @@ class PlayerNotificationService : MediaBrowserServiceCompat() {
       playerNotificationManager.setPlayer(castPlayer)
     }
 
+    if (!restoring && mediaItems.isNotEmpty()) resumePlayer.opened(playbackSession)
     currentPlaybackSession = playbackSession
     DeviceManager.setLastPlaybackSession(
             playbackSession
@@ -956,84 +960,15 @@ class PlayerNotificationService : MediaBrowserServiceCompat() {
     currentPlayer.play()
   }
 
-  /**
-   * Play, or if the player was torn down while paused (e.g. service killed after the car was
-   * turned off) reload the last playback session first so Android Auto / media buttons can resume.
-   */
+  val resumePlayer by lazy { ResumePlayer(this) }
+
   fun playOrResumeLastSession() {
-    if (!prepareLastPlaybackSession(true)) {
-      play()
-    } else {
-      // A media button sent while the app is closed binds, delivers the key and unbinds right
-      // away, destroying the service before the prepare runs. Starting it keeps it alive.
-      // (isStarted can't be relied on here, onGetRoot sets it for bound clients)
-      try {
-        startService(Intent(ctx, PlayerNotificationService::class.java))
-      } catch (error: Exception) {
-        Log.e(tag, "playOrResumeLastSession: Failed to start service $error")
-      }
-    }
-  }
-
-  /**
-   * Prepares the last saved playback session when nothing is loaded in the player.
-   * Downloaded items are preferred so this works without a server connection.
-   * @return true if a session is being prepared
-   */
-  fun prepareLastPlaybackSession(playWhenReady: Boolean): Boolean {
-    if (currentPlaybackSession != null) return false
-    val lastSession = DeviceManager.deviceData.lastPlaybackSession ?: return false
-    val playbackRate = mediaManager.getSavedPlaybackRate()
-
-    val localLibraryItem =
-            lastSession.localLibraryItem?.id?.let { DeviceManager.dbManager.getLocalLibraryItem(it) }
-                    ?: lastSession.libraryItemId?.let { DeviceManager.dbManager.getLocalLibraryItemByLId(it) }
-    if (localLibraryItem != null) {
-      var episode: PodcastEpisode? = null
-      if (lastSession.isPodcastEpisode) {
-        episode = (localLibraryItem.media as? Podcast)?.episodes?.find {
-          it.id == lastSession.localEpisodeId || (lastSession.episodeId != null && it.serverEpisodeId == lastSession.episodeId)
-        }
-        if (episode == null) {
-          AbsLogger.info(tag, "prepareLastPlaybackSession: Local podcast episode not found for last session")
-          return false
-        }
-      }
-      if (!localLibraryItem.hasTracks(ctx, episode)) {
-        AbsLogger.info(tag, "prepareLastPlaybackSession: Local item ${localLibraryItem.id} has no tracks on device")
-        return false
-      }
-
-      AbsLogger.info(tag, "prepareLastPlaybackSession: Resuming local item \"${localLibraryItem.media.metadata.title}\"")
-      val playbackSession = localLibraryItem.getPlaybackSession(episode, getDeviceInfo())
-      Handler(Looper.getMainLooper()).post {
-        mediaProgressSyncer.reset()
-        preparePlayer(playbackSession, playWhenReady, playbackRate)
-      }
-      return true
-    }
-
-    val libraryItemId = lastSession.libraryItemId ?: return false
-    if (DeviceManager.serverConnectionConfig == null) {
-      DeviceManager.serverConnectionConfig = DeviceManager.getServerConnectionConfig(lastSession.serverConnectionConfigId)
-    }
-    if (DeviceManager.serverConnectionConfig == null) {
-      AbsLogger.info(tag, "prepareLastPlaybackSession: No server connection for last session")
-      return false
-    }
-
-    AbsLogger.info(tag, "prepareLastPlaybackSession: Resuming server item \"${lastSession.displayTitle}\"")
-    apiHandler.playLibraryItem(libraryItemId, lastSession.episodeId, getPlayItemRequestPayload(false)) {
-      if (it == null) {
-        AbsLogger.info(tag, "prepareLastPlaybackSession: Server play request failed")
-      } else {
-        Handler(Looper.getMainLooper()).post { preparePlayer(it, playWhenReady, playbackRate) }
-      }
-    }
-    return true
+    if (currentPlaybackSession != null) play()
+    else resumePlayer.requestPlay()
   }
 
   fun pause() {
+    resumePlayer.pause()
     currentPlayer.pause()
   }
 
@@ -1102,6 +1037,7 @@ class PlayerNotificationService : MediaBrowserServiceCompat() {
   }
 
   fun closePlayback(calledOnError: Boolean? = false) {
+    resumePlayer.cancel()
     Log.d(tag, "closePlayback")
     val config = DeviceManager.serverConnectionConfig
 
@@ -1276,7 +1212,7 @@ class PlayerNotificationService : MediaBrowserServiceCompat() {
       // Service may have been recreated since last use (e.g. killed while paused), so load the
       // last item paused. Android Auto then shows it as now playing and can auto-resume it.
       if (clientPackageName == ANDROID_AUTO_PKG_NAME || clientPackageName == ANDROID_AUTOMOTIVE_PKG_NAME) {
-        prepareLastPlaybackSession(false)
+        resumePlayer.request(auto = true)
       }
 
       val extras = Bundle()

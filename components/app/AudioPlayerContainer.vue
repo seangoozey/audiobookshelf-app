@@ -200,7 +200,7 @@ export default {
       const episodeId = payload.episodeId
       const startTime = payload.startTime
       const startWhenReady = !payload.paused
-      if (!payload.isReopen) this.playerClosedByUser = false
+      this.playerClosedByUser = false
 
       const isLocal = libraryItemId.startsWith('local')
       if (!isLocal) {
@@ -296,68 +296,14 @@ export default {
       this.notifyOnReady()
       if (!this.isIos) this.reopenLastPlayedItem()
     },
-    /**
-     * Find the most recently played unfinished item (local or server) and return a play-item payload for it.
-     * Downloaded copies of server items are preferred. Returns null if nothing suitable was found.
-     */
-    async getLastPlayedItemPayload() {
-      const isUnfinished = (mp) => mp && !mp.isFinished && mp.currentTime > 0
-
-      const localProgresses = (this.$store.state.globals.localMediaProgress || []).filter(isUnfinished)
-
-      // Only consider server items if they can be streamed without prompting the user
-      let serverProgresses = []
-      const user = this.$store.state.user.user
-      const isCellular = this.$store.state.networkConnectionType === 'cellular'
-      const canStream = !isCellular || this.$store.getters['getCanStreamingUsingCellular'] === 'ALWAYS'
-      if (user && this.$store.state.networkConnected && canStream) {
-        serverProgresses = (user.mediaProgress || []).filter((mp) => isUnfinished(mp) && !mp.hideFromContinueListening)
-      }
-
-      const latest = [...localProgresses, ...serverProgresses].sort((a, b) => (b.lastUpdate || 0) - (a.lastUpdate || 0))[0]
-      if (!latest) return null
-
-      if (latest.localLibraryItemId) {
-        return {
-          libraryItemId: latest.localLibraryItemId,
-          episodeId: latest.localEpisodeId || null,
-          serverLibraryItemId: latest.libraryItemId || null,
-          serverEpisodeId: latest.episodeId || null
-        }
-      }
-
-      // Server media progress, check if the item has been downloaded
-      const localLibraryItem = await this.$db.getLocalLibraryItemByLId(latest.libraryItemId)
-      if (localLibraryItem?.id) {
-        if (!latest.episodeId) {
-          return { libraryItemId: localLibraryItem.id, serverLibraryItemId: latest.libraryItemId }
-        }
-        const localEpisode = localLibraryItem.media?.episodes?.find((ep) => ep.serverEpisodeId === latest.episodeId)
-        if (localEpisode) {
-          return { libraryItemId: localLibraryItem.id, episodeId: localEpisode.id, serverLibraryItemId: latest.libraryItemId, serverEpisodeId: latest.episodeId }
-        }
-      }
-      return { libraryItemId: latest.libraryItemId, episodeId: latest.episodeId || null }
-    },
-    /**
-     * When enabled in settings, open the last played item in the player (paused)
-     * if nothing is open. Called on app launch and when the app regains focus.
-     */
     async reopenLastPlayedItem() {
-      if (!this.$store.getters['getReopenLastPlayedItemEnabled']) return
-      if (this.playerClosedByUser || this.isReopeningLastPlayedItem) return
+      if (!this.$store.getters['getReopenLastPlayedItemEnabled'] || this.playerClosedByUser || this.isReopeningLastPlayedItem) return
       if (this.currentPlaybackSession || this.$store.state.playerIsStartingPlayback || this.$store.state.playerIsPlaying || this.$store.state.isCasting) return
-
       this.isReopeningLastPlayedItem = true
       try {
-        const payload = await this.getLastPlayedItemPayload()
-        // Check again, an item may have been opened in the meantime
-        if (!payload || this.currentPlaybackSession || this.$store.state.playerIsStartingPlayback) return
-
-        AbsLogger.info({ tag: 'AudioPlayerContainer', message: `reopenLastPlayedItem: Reopening library item ${payload.libraryItemId}${payload.episodeId ? ` episode ${payload.episodeId}` : ''}` })
-        await this.playLibraryItem({ ...payload, paused: true, isReopen: true })
+        await AbsAudioPlayer.restorePlayer()
       } catch (error) {
-        console.error('[AudioPlayerContainer] reopenLastPlayedItem failed', error)
+        console.warn('Could not restore player', error)
       } finally {
         this.isReopeningLastPlayedItem = false
       }

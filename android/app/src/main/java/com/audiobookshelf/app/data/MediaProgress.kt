@@ -16,7 +16,8 @@ class MediaProgress(
   var ebookProgress:Double?, // 0 to 1
   var lastUpdate:Long,
   var startedAt:Long,
-  var finishedAt:Long?
+  var finishedAt:Long?,
+  var hideFromContinueListening:Boolean = false
 ) : MediaProgressWrapper(isFinished, currentTime, progress) {
 
   @get:JsonIgnore

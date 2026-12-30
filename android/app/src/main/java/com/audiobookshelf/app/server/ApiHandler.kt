@@ -659,6 +659,10 @@ class ApiHandler(var ctx:Context) {
     }
   }
 
+  fun getLatestListeningSession(config: ServerConnectionConfig, cb: (JSObject) -> Unit) {
+    getRequest("/api/me/listening-sessions?itemsPerPage=1", pingClient, config, cb)
+  }
+
   fun getMediaProgress(libraryItemId:String, episodeId:String?, serverConnectionConfig:ServerConnectionConfig?, cb: (MediaProgress?) -> Unit) {
     val endpoint = if(episodeId.isNullOrEmpty()) "/api/me/progress/$libraryItemId" else "/api/me/progress/$libraryItemId/$episodeId"
 

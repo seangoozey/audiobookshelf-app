@@ -209,7 +209,16 @@ class AbsAudioPlayer : Plugin() {
   }
 
   @PluginMethod
+  fun restorePlayer(call: PluginCall) {
+    Handler(Looper.getMainLooper()).post {
+      if (::playerNotificationService.isInitialized) playerNotificationService.resumePlayer.request(auto = false)
+      call.resolve()
+    }
+  }
+
+  @PluginMethod
   fun prepareLibraryItem(call: PluginCall) {
+    playerNotificationService.resumePlayer.cancel()
     val libraryItemId = call.getString("libraryItemId", "").toString()
     val episodeId = call.getString("episodeId", "").toString()
     val playWhenReady = call.getBoolean("playWhenReady") == true
@@ -369,6 +378,7 @@ class AbsAudioPlayer : Plugin() {
   @PluginMethod
   fun closePlayback(call: PluginCall) {
     Handler(Looper.getMainLooper()).post {
+      playerNotificationService.resumePlayer.dismiss()
       playerNotificationService.closePlayback()
       call.resolve()
     }

@@ -173,7 +173,9 @@ data class DeviceSettings(
         var streamingUsingCellular: StreamingUsingCellularSetting,
         var androidAutoBrowseLimitForGrouping: Int,
         var androidAutoBrowseSeriesSequenceOrder: AndroidAutoBrowseSeriesSequenceOrderSetting,
-        var reopenLastPlayedItem: Boolean
+        var reopenLastPlayedItem: Boolean = false,
+        var restoreAndroidAuto: Boolean = false,
+        var resumeTarget: String? = "anywhere"
 ) {
   companion object {
     // Static method to get default device settings
