@@ -1,17 +1,28 @@
 package com.audiobookshelf.app.player
 
-internal data class Target(
-  val item: String?, val local: String?, val episode: String?, val localEpisode: String?, val time: Long
+import com.audiobookshelf.app.data.ResumeMode
+
+/** Identity and activity time only. Resolve the position separately from the newest progress. */
+internal data class ResumeTarget(
+  val libraryItemId: String?,
+  val localLibraryItemId: String?,
+  val episodeId: String?,
+  val localEpisodeId: String?,
+  val updatedAt: Long
 )
 
 internal object ResumePolicy {
-  // Select one identity before checking eligibility. Never search backward for an unfinished item.
-  fun anywhere(local: Target?, server: Target?, listened: Double): Target? = when {
-    server == null || local != null && local.time > server.time -> local
-    server.item.isNullOrBlank() || listened <= 0 -> null
+  /**
+   * Unsynced device playback can be newer than the server's latest session.
+   * Select one item before checking completion so finishing it never reopens an older book.
+   */
+  fun latestPlayback(local: ResumeTarget?, server: ResumeTarget?, timeListening: Double): ResumeTarget? = when {
+    server == null || local != null && local.updatedAt > server.updatedAt -> local
+    server.libraryItemId.isNullOrBlank() || timeListening <= 0 -> null
     else -> server
   }
 
-  fun eligible(mode: String, finished: Boolean?, hidden: Boolean): Boolean =
-    !hidden && (finished == false || finished == null && mode == "opened")
+  // A deliberately opened download may have no progress yet. Hidden and finished items stay closed.
+  fun isEligible(mode: String, finished: Boolean?, hidden: Boolean): Boolean =
+    !hidden && (finished == false || finished == null && mode == ResumeMode.OPENED_HERE)
 }

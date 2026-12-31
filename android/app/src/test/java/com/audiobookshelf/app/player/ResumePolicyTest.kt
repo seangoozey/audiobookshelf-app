@@ -1,38 +1,39 @@
 package com.audiobookshelf.app.player
 
+import com.audiobookshelf.app.data.ResumeMode
 import org.junit.Assert.*
 import org.junit.Test
 
 class ResumePolicyTest {
-  private val phone = Target("A", "download", null, null, 100)
-  private val other = Target("B", null, null, null, 200)
+  private val phone = ResumeTarget("A", "download", null, null, 100)
+  private val other = ResumeTarget("B", null, null, null, 200)
 
   @Test fun newerPhonePlaybackWinsBeforeSync() {
-    assertEquals(phone, ResumePolicy.anywhere(phone, other.copy(time = 50), 30.0))
+    assertEquals(phone, ResumePolicy.latestPlayback(phone, other.copy(updatedAt = 50), 30.0))
   }
 
   @Test fun latestFinishedBookDoesNotFallBack() {
-    val selected = ResumePolicy.anywhere(phone, other, 30.0)
+    val selected = ResumePolicy.latestPlayback(phone, other, 30.0)
     assertEquals(other, selected)
-    assertFalse(ResumePolicy.eligible("anywhere", selected == other, false))
+    assertFalse(ResumePolicy.isEligible(ResumeMode.PLAYED_ANYWHERE, selected == other, false))
   }
 
   @Test fun unavailableIdentityDoesNotSelectOlderBook() {
-    assertNull(ResumePolicy.anywhere(phone, other.copy(item = null), 10.0))
-    assertNull(ResumePolicy.anywhere(null, null, 0.0))
+    assertNull(ResumePolicy.latestPlayback(phone, other.copy(libraryItemId = null), 10.0))
+    assertNull(ResumePolicy.latestPlayback(null, null, 0.0))
   }
 
   @Test fun openingIsDistinctFromListening() {
-    assertNull(ResumePolicy.anywhere(null, other, 0.0))
-    assertTrue(ResumePolicy.eligible("opened", null, false))
-    assertFalse(ResumePolicy.eligible("played", null, false))
+    assertNull(ResumePolicy.latestPlayback(null, other, 0.0))
+    assertTrue(ResumePolicy.isEligible(ResumeMode.OPENED_HERE, null, false))
+    assertFalse(ResumePolicy.isEligible(ResumeMode.PLAYED_HERE, null, false))
   }
 
   @Test fun hiddenOrFinishedIsNeverRestored() {
-    for (mode in listOf("opened", "played", "anywhere")) {
-      assertFalse(ResumePolicy.eligible(mode, false, true))
-      assertFalse(ResumePolicy.eligible(mode, true, false))
-      assertTrue(ResumePolicy.eligible(mode, false, false))
+    for (mode in listOf(ResumeMode.OPENED_HERE, ResumeMode.PLAYED_HERE, ResumeMode.PLAYED_ANYWHERE)) {
+      assertFalse(ResumePolicy.isEligible(mode, false, true))
+      assertFalse(ResumePolicy.isEligible(mode, true, false))
+      assertTrue(ResumePolicy.isEligible(mode, false, false))
     }
   }
 }

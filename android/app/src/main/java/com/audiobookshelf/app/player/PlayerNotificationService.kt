@@ -1200,8 +1200,7 @@ class PlayerNotificationService : MediaBrowserServiceCompat() {
 
       isAndroidAuto = true
 
-      // Service may have been recreated since last use (e.g. killed while paused), so load the
-      // last item paused. Android Auto then shows it as now playing and can auto-resume it.
+      // Publish paused media for Android Auto. The host chooses the initial screen.
       if (clientPackageName == ANDROID_AUTO_PKG_NAME || clientPackageName == ANDROID_AUTOMOTIVE_PKG_NAME) {
         resumePlayer.request(auto = true)
       }

@@ -3,7 +3,11 @@ package com.audiobookshelf.app.data
 import android.content.Context
 import org.json.JSONObject
 
-/** Persist associations separately so existing downloads need no database migration. */
+/**
+ * Cache item-to-library mappings separately from per-library rules. Existing downloads
+ * can learn their library on the next online open without a database migration.
+ * Scope both keys to the server connection so offline saves use the correct library.
+ */
 class CompletionCache(context: Context) {
   private val prefs = context.getSharedPreferences("libraryCompletion", Context.MODE_PRIVATE)
 
@@ -31,7 +35,7 @@ class CompletionCache(context: Context) {
     val library = library(config, item) ?: return CompletionRule()
     val raw = prefs.getString("rule:$config:$library", null) ?: return CompletionRule()
     val rule = JSONObject(raw)
-    return CompletionRule(rule.optDouble("markAsFinishedTimeRemaining", 10.0),
+    return CompletionRule(rule.optDouble("markAsFinishedTimeRemaining", DEFAULT_FINISH_SECONDS),
       rule.optDouble("markAsFinishedPercentComplete").takeIf { it.isFinite() })
   }
 }

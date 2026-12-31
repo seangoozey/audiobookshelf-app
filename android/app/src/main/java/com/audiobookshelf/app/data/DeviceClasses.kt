@@ -175,7 +175,7 @@ data class DeviceSettings(
         var androidAutoBrowseSeriesSequenceOrder: AndroidAutoBrowseSeriesSequenceOrderSetting,
         var reopenLastPlayedItem: Boolean = false,
         var restoreAndroidAuto: Boolean = false,
-        var resumeTarget: String? = "anywhere"
+        var resumeTarget: String? = ResumeMode.PLAYED_ANYWHERE
 ) {
   companion object {
     // Static method to get default device settings
@@ -255,4 +255,11 @@ data class DeviceData(
       return serverConnectionConfigs.find { it.id == lsccid }
     }
   }
+}
+
+/** Values shared with the settings dropdown and existing on-device history keys. */
+internal object ResumeMode {
+  const val PLAYED_ANYWHERE = "anywhere"
+  const val PLAYED_HERE = "played"
+  const val OPENED_HERE = "opened"
 }

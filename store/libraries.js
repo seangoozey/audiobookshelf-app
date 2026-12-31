@@ -6,11 +6,13 @@ const { BookCoverAspectRatio } = require('../plugins/constants')
 // The native player also saves progress when the WebView is closed or offline.
 function cacheCompletionRules(configId, libraries) {
   if (!configId || Capacitor.getPlatform() !== 'android') return
-  const rules = libraries.filter((library) => library.settings).map(({ id, settings }) => ({
-    id,
-    markAsFinishedTimeRemaining: settings.markAsFinishedTimeRemaining,
-    markAsFinishedPercentComplete: settings.markAsFinishedPercentComplete
-  }))
+  const rules = libraries
+    .filter((library) => library.settings)
+    .map(({ id, settings }) => ({
+      id,
+      markAsFinishedTimeRemaining: settings.markAsFinishedTimeRemaining,
+      markAsFinishedPercentComplete: settings.markAsFinishedPercentComplete
+    }))
   AbsDatabase.cacheCompletionRules({ configId, rules }).catch(() => console.warn('Could not cache library completion rules'))
 }
 
