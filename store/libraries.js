@@ -1,4 +1,18 @@
+import { Capacitor } from '@capacitor/core'
+import { AbsDatabase } from '../plugins/capacitor/AbsDatabase'
+
 const { BookCoverAspectRatio } = require('../plugins/constants')
+
+// The native player also saves progress when the WebView is closed or offline.
+function cacheCompletionRules(configId, libraries) {
+  if (!configId || Capacitor.getPlatform() !== 'android') return
+  const rules = libraries.filter((library) => library.settings).map(({ id, settings }) => ({
+    id,
+    markAsFinishedTimeRemaining: settings.markAsFinishedTimeRemaining,
+    markAsFinishedPercentComplete: settings.markAsFinishedPercentComplete
+  }))
+  AbsDatabase.cacheCompletionRules({ configId, rules }).catch(() => console.warn('Could not cache library completion rules'))
+}
 
 export const state = () => ({
   libraries: [],
@@ -40,10 +54,12 @@ export const actions = {
       return false
     }
 
+    const configId = rootState.user.serverConnectionConfig?.id
     return this.$nativeHttp
       .get(`/api/libraries/${libraryId}?include=filterdata`)
       .then((data) => {
         const library = data.library
+        cacheCompletionRules(configId, [library])
         const filterData = data.filterdata
         const issues = data.issues || 0
         const numUserPlaylists = data.numUserPlaylists || 0
@@ -76,11 +92,13 @@ export const actions = {
       return false
     }
 
+    const configId = rootState.user.serverConnectionConfig?.id
     return this.$nativeHttp
       .get(`/api/libraries`)
       .then((data) => {
         // TODO: Server release 2.2.9 changed response to an object. Remove after a few releases
         const libraries = data.libraries || data
+        cacheCompletionRules(configId, libraries)
 
         // Set current library if not already set or was not returned in results
         if (libraries.length && (!state.currentLibraryId || !libraries.find(li => li.id == state.currentLibraryId))) {

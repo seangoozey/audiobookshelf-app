@@ -56,13 +56,14 @@ class LocalMediaProgress(
   }
 
   @JsonIgnore
-  fun updateFromPlaybackSession(playbackSession:PlaybackSession) {
+  fun startPosition(): Double = if (isFinished) 0.0 else currentTime
+
+  @JsonIgnore
+  fun updateFromPlaybackSession(playbackSession: PlaybackSession, rule: CompletionRule) {
     currentTime = playbackSession.currentTime
     progress = playbackSession.progress
     lastUpdate = playbackSession.updatedAt
-    // Same as the server default (markAsFinishedTimeRemaining)
-    val totalDuration = playbackSession.getTotalDuration()
-    isFinished = totalDuration > 0 && totalDuration - playbackSession.currentTime < 10.0
+    isFinished = rule.finished(playbackSession.getTotalDuration(), currentTime)
     finishedAt = if (isFinished) lastUpdate else null
   }
 

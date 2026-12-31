@@ -557,6 +557,20 @@ class AbsDatabase : Plugin() {
   }
 
   @PluginMethod
+  fun cacheCompletionRules(call: PluginCall) {
+    val configId = call.getString("configId") ?: return call.resolve()
+    val rules = call.getArray("rules") ?: return call.resolve()
+    if (configId == DeviceManager.serverConnectionConfigId) {
+      val cache = CompletionCache(mainActivity)
+      for (index in 0 until rules.length()) {
+        val rule = rules.optJSONObject(index) ?: continue
+        cache.save(configId, rule.optString("id"), rule)
+      }
+    }
+    call.resolve()
+  }
+
+  @PluginMethod
   fun updateDeviceSettings(call:PluginCall) { // Returns device data
     Log.d(tag, "updateDeviceSettings called")
     val newDeviceSettings = jacksonMapper.readValue<DeviceSettings>(call.data.toString())

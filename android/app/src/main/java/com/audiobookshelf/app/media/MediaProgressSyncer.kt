@@ -3,6 +3,7 @@ package com.audiobookshelf.app.media
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import com.audiobookshelf.app.data.CompletionCache
 import com.audiobookshelf.app.data.LocalMediaProgress
 import com.audiobookshelf.app.data.MediaProgress
 import com.audiobookshelf.app.data.PlaybackSession
@@ -29,6 +30,7 @@ class MediaProgressSyncer(
         val playerNotificationService: PlayerNotificationService,
         private val apiHandler: ApiHandler
 ) {
+  private val completionCache by lazy { CompletionCache(playerNotificationService) }
   private val tag = "MediaProgressSync"
   private val METERED_CONNECTION_SYNC_INTERVAL = 60000
 
@@ -219,7 +221,7 @@ class MediaProgressSyncer(
               mediaProgress,
               "Received from server get media progress request while playback session open"
       )
-      saveLocalProgress(it)
+      saveLocalProgress(it, mediaProgress)
     }
   }
 
@@ -322,21 +324,18 @@ class MediaProgressSyncer(
     }
   }
 
-  private fun saveLocalProgress(playbackSession: PlaybackSession) {
-    if (currentLocalMediaProgress == null) {
-      val mediaProgress =
-              DeviceManager.dbManager.getLocalMediaProgress(playbackSession.localMediaProgressId)
-      if (mediaProgress == null) {
-        currentLocalMediaProgress = playbackSession.getNewLocalMediaProgress()
-      } else {
-        currentLocalMediaProgress = mediaProgress
-        currentLocalMediaProgress?.updateFromPlaybackSession(playbackSession)
-      }
+  private fun saveLocalProgress(playbackSession: PlaybackSession, serverProgress: MediaProgress? = null) {
+    val id = playbackSession.localMediaProgressId
+    val local = currentLocalMediaProgress?.takeIf { it.id == id }
+      ?: DeviceManager.dbManager.getLocalMediaProgress(id)
+      ?: playbackSession.getNewLocalMediaProgress()
+    if (serverProgress != null) {
+      local.updateFromServerMediaProgress(serverProgress)
     } else {
-      currentLocalMediaProgress?.updateFromPlaybackSession(playbackSession)
+      local.updateFromPlaybackSession(playbackSession, completionCache.ruleFor(playbackSession))
     }
-
-    currentLocalMediaProgress?.let {
+    currentLocalMediaProgress = local
+    local.let {
       if (it.progress.isNaN()) {
         Log.e(tag, "Invalid progress on local media progress")
       } else {

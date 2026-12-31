@@ -435,17 +435,8 @@ class PlayerNotificationService : MediaBrowserServiceCompat() {
       }
     }
 
-    // TODO: When an item isFinished the currentTime should be reset to 0
-    //        will reset the time if currentTime is within 5s of duration (for android auto)
-    Log.d(
-            tag,
-            "Prepare Player Session Current Time=${playbackSession.currentTime}, Duration=${playbackSession.duration}"
-    )
-    if (!restoring && playbackSession.duration - playbackSession.currentTime < 5) {
-      Log.d(tag, "Prepare Player Session is finished, so restart it")
-      playbackSession.currentTime = 0.0
-    }
-
+    // LocalLibraryItem and the server already restart explicitly selected finished items.
+    if (playbackSession.isLocal) apiHandler.ensureCompletionRule(playbackSession)
     isClosed = false
 
     val mediaItems = playbackSession.getMediaItems(ctx)

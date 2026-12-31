@@ -402,7 +402,34 @@ class ApiHandler(var ctx:Context) {
     }
   }
 
+  private val completionCache by lazy { CompletionCache(ctx) }
+
+  // Older downloads lack a library association. Resolve it once, off the playback path.
+  fun ensureCompletionRule(session: PlaybackSession) {
+    val itemId = session.libraryItemId ?: return
+    val config = DeviceManager.getServerConnectionConfig(session.serverConnectionConfigId) ?: return
+    if (config.userId != session.userId || !DeviceManager.checkConnectivity(ctx)) return
+
+    fun loadRule(libraryId: String) {
+      if (libraryId.isBlank() || completionCache.hasRule(config.id, libraryId)) return
+      getRequest("/api/libraries/$libraryId", pingClient, config) { response ->
+        response.optJSONObject("settings")?.let { completionCache.save(config.id, libraryId, it) }
+      }
+    }
+
+    val known = completionCache.library(config.id, itemId)
+    if (known != null) return loadRule(known)
+    getRequest("/api/items/$itemId", pingClient, config) { response ->
+      val libraryId = response.optString("libraryId")
+      if (libraryId.isNotBlank()) {
+        completionCache.associate(config.id, itemId, libraryId)
+        loadRule(libraryId)
+      }
+    }
+  }
+
   fun getLibraries(cb: (List<Library>) -> Unit) {
+    val configId = DeviceManager.serverConnectionConfigId
     val mapper = jacksonMapper
     getRequest("/api/libraries?include=stats", null,null) {
       val libraries = mutableListOf<Library>()
@@ -415,7 +442,9 @@ class ApiHandler(var ctx:Context) {
       }
 
       for (i in 0 until array.length()) {
-        libraries.add(mapper.readValue(array.get(i).toString()))
+        val library = array.getJSONObject(i)
+        library.optJSONObject("settings")?.let { completionCache.save(configId, library.optString("id"), it) }
+        libraries.add(mapper.readValue(library.toString()))
       }
       cb(libraries)
     }
@@ -451,6 +480,7 @@ class ApiHandler(var ctx:Context) {
   }
 
   fun getLibraryItemWithProgress(libraryItemId:String, episodeId:String?, cb: (LibraryItem?) -> Unit) {
+    val configId = DeviceManager.serverConnectionConfigId
     var requestUrl = "/api/items/$libraryItemId?expanded=1&include=progress"
     if (!episodeId.isNullOrEmpty()) requestUrl += "&episode=$episodeId"
     getRequest(requestUrl, null, null) {
@@ -459,6 +489,7 @@ class ApiHandler(var ctx:Context) {
         cb(null)
       } else {
         val libraryItem = jacksonMapper.readValue<LibraryItem>(it.toString())
+        completionCache.associate(configId, libraryItem.id, libraryItem.libraryId)
         cb(libraryItem)
       }
     }
