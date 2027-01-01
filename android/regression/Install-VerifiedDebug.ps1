@@ -12,7 +12,8 @@ function Invoke-CheckedCommand {
 
 function Assert-CleanRevision {
   $current = Invoke-CheckedCommand git @('rev-parse','HEAD')
-  $changes = Invoke-CheckedCommand git @('status','--porcelain','--untracked-files=normal')
+  $changes = Invoke-CheckedCommand git @('diff','--name-only','HEAD','--')
+  $changes = @($changes) + @(Invoke-CheckedCommand git @('ls-files','--others','--exclude-standard'))
   if ($current -ne $revision -or $changes) { throw "Checkout changed or uncommitted files present. $changes" }
 }
 
@@ -39,7 +40,14 @@ try {
   $env:ANDROID_HOME = "$env:LOCALAPPDATA\Android\Sdk"
   $env:JAVA_HOME = "$base\jdk21"
   $env:Path = "$base\node_modules\node\bin;$base\node_modules\.bin;$env:JAVA_HOME\bin;$oldPath"
-  Invoke-CheckedCommand npm.cmd @('ci','--no-audit','--no-fund')
+  $stamp = 'node_modules\.abs-installed'
+  $lock = 'node_modules\.package-lock.json'
+  $inputs = (Get-FileHash package.json,package-lock.json).Hash -join '-'
+  if (!(Test-Path $stamp) -or !(Test-Path $lock) -or
+      (Get-Content $stamp -Raw).Trim() -ne "$inputs-$((Get-FileHash $lock).Hash)") {
+    Invoke-CheckedCommand npm.cmd @('ci','--prefer-offline','--no-audit','--no-fund')
+    Set-Content $stamp "$inputs-$((Get-FileHash $lock).Hash)"
+  }
   Invoke-CheckedCommand npm.cmd @('run','generate')
   Invoke-CheckedCommand .\node_modules\.bin\cap.cmd @('sync','android')
   Invoke-CheckedCommand .\android\gradlew.bat @('-p','android',

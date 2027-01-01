@@ -20,7 +20,9 @@ stages pass. No Audiobookshelf accounts, credentials or downloads are required.
 On the development workstation, run `./android/regression/Install-VerifiedDebug.ps1`
 from PowerShell for a dry run. It requires gh, the local ABS-baseline Node and
 JDK setup, Android SDK build tools 36.0.0 and the original debug signing key.
-It refreshes node_modules and rebuilds web and Android assets. It checks the
+It refreshes node_modules when the dependency manifests or installed lock change
+and rebuilds web and Android assets. Delete node_modules/.abs-installed to force
+a clean dependency install. It checks the
 latest Android push run for the exact commit, the clean tree, local tests,
 application ID and signing certificate. Add `-Install -Serial DEVICE_SERIAL`
 only for an authorized update. A direct adb command bypasses this safeguard.
