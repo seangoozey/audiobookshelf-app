@@ -296,10 +296,9 @@ class AbsDatabase : Plugin() {
           if (!success) {
             call.resolve(JSObject("{\"error\":\"$errorMsg\"}"))
           } else {
-            AbsLogger.info("AbsDatabase", "syncLocalSessionsWithServer: Finished sending local playback sessions to server. Removing ${savedSessions.size} saved sessions.")
-            // Remove all local sessions
+            AbsLogger.info("AbsDatabase", "syncLocalSessionsWithServer: Finished sending local playback sessions to server. Acknowledging ${savedSessions.size} saved sessions.")
             savedSessions.forEach {
-              DeviceManager.dbManager.removePlaybackSession(it.id)
+              DeviceManager.dbManager.acknowledgePlaybackSession(it)
             }
             call.resolve()
           }

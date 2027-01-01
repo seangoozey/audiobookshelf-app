@@ -255,30 +255,19 @@ class AbsAudioPlayer : Plugin() {
             playbackSession.currentTime = startTimeOverride
           }
 
-          if (playerNotificationService.mediaProgressSyncer.listeningTimerRunning) { // If progress syncing then first stop before preparing next
-            playerNotificationService.mediaProgressSyncer.stop {
-              Log.d(tag, "Media progress syncer was already syncing - stopped")
-              PlayerListener.lazyIsPlaying = false
-
-              Handler(Looper.getMainLooper()).post { // TODO: This was needed again which is probably a design a flaw
-                playerNotificationService.preparePlayer(
-                  playbackSession,
-                  playWhenReady,
-                  playbackRate
-                )
-              }
-            }
-          } else {
-            playerNotificationService.mediaProgressSyncer.reset()
-            playerNotificationService.preparePlayer(playbackSession, playWhenReady, playbackRate)
-          }
+          playerNotificationService.preparePlayer(playbackSession, playWhenReady, playbackRate)
         }
         return call.resolve(JSObject())
       }
     } else { // Play library item from server
       val playItemRequestPayload = playerNotificationService.getPlayItemRequestPayload(false)
       Handler(Looper.getMainLooper()).post {
+        val outgoing = playerNotificationService.currentPlaybackSession
         playerNotificationService.mediaProgressSyncer.stop {
+          if (playerNotificationService.currentPlaybackSession !== outgoing) {
+            call.resolve(JSObject("{\"error\":\"Playback selection changed\"}"))
+            return@stop
+          }
           apiHandler.playLibraryItem(libraryItemId, episodeId, playItemRequestPayload) {
             if (it == null) {
               call.resolve(JSObject("{\"error\":\"Server play request failed\"}"))
@@ -289,6 +278,7 @@ class AbsAudioPlayer : Plugin() {
               }
 
               Handler(Looper.getMainLooper()).post {
+                if (playerNotificationService.currentPlaybackSession !== outgoing) return@post
                 Log.d(tag, "Preparing Player playback session ${jacksonMapper.writeValueAsString(it)}")
                 PlayerListener.lazyIsPlaying = false
                 playerNotificationService.preparePlayer(it, playWhenReady, playbackRate)

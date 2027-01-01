@@ -428,6 +428,13 @@ class PlayerNotificationService : MediaBrowserServiceCompat() {
           restoring: Boolean = false
   ) {
     resumePlayer.cancel()
+    // A source swap can buffer without a pause event. End the old timer while its
+    // position is still available and let the next playing event start a new one.
+    mediaProgressSyncer.beforePrepare(playbackSession)
+    if (currentPlaybackSession?.id != playbackSession.id) {
+      PlayerListener.lazyIsPlaying = false
+      PlayerListener.lastPauseTime = 0L
+    }
     if (!isStarted) {
       Log.i(tag, "preparePlayer: foreground service not started - Starting service --")
       Intent(ctx, PlayerNotificationService::class.java).also { intent ->

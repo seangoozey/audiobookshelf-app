@@ -34,181 +34,113 @@ class MediaProgressSyncer(
   private val tag = "MediaProgressSync"
   private val METERED_CONNECTION_SYNC_INTERVAL = 60000
 
-  private var listeningTimerTask: TimerTask? = null
-  var listeningTimerRunning: Boolean = false
+  private val main = Handler(Looper.getMainLooper())
+  private val state = PlaybackSyncState()
+  private var timer: Timer? = null
+  val listeningTimerRunning get() = timer != null
+  private var lastSyncTime = 0L
+  private var failedSyncs = 0
 
-  private var lastSyncTime: Long = 0
-  private var failedSyncs: Int = 0
-
-  var currentPlaybackSession: PlaybackSession? = null // copy of pb session currently syncing
+  val currentPlaybackSession get() = state.session
   var currentLocalMediaProgress: LocalMediaProgress? = null
+  val currentIsLocal get() = currentPlaybackSession?.isLocal == true
+  val currentSessionId get() = currentPlaybackSession?.id ?: ""
 
-  private val currentDisplayTitle
-    get() = currentPlaybackSession?.displayTitle ?: "Unset"
-  val currentIsLocal
-    get() = currentPlaybackSession?.isLocal == true
-  val currentSessionId
-    get() = currentPlaybackSession?.id ?: ""
-  private val currentPlaybackDuration
-    get() = currentPlaybackSession?.duration ?: 0.0
+  private fun cancelTimer() {
+    timer?.cancel()
+    timer = null
+  }
 
-  fun start(playbackSession: PlaybackSession) {
-    if (listeningTimerRunning) {
-      Log.d(tag, "start: Timer already running for $currentDisplayTitle")
-      if (playbackSession.id != currentSessionId) {
-        Log.d(tag, "Playback session changed, reset timer")
-        currentLocalMediaProgress = null
-        listeningTimerTask?.cancel()
-        lastSyncTime = 0L
-        Log.d(tag, "start: Set last sync time 0 $lastSyncTime")
-        failedSyncs = 0
-      } else {
-        return
+  fun beforePrepare(next: PlaybackSession) {
+    val previous = currentPlaybackSession ?: return
+    state.beforePrepare(playerNotificationService.currentPlaybackSession, next, listeningTimerRunning) {
+      // Save locally before the swap. Never wait for a network round trip to load the next book.
+      val position = playerNotificationService.getCurrentTimeSeconds()
+      if (position > 0) sync(true, position, finalSave = true) { result ->
+        MediaEventManager.stopEvent(previous, result)
       }
-    } else if (playbackSession.id != currentSessionId) {
-      currentLocalMediaProgress = null
     }
-
-    listeningTimerRunning = true
-    lastSyncTime = System.currentTimeMillis()
-    currentPlaybackSession = playbackSession.clone()
-    Log.d(
-            tag,
-            "start: init last sync time $lastSyncTime with playback session id=${currentPlaybackSession?.id}"
-    )
-
-    listeningTimerTask =
-            Timer("ListeningTimer", false).schedule(15000L, 15000L) {
-              Handler(Looper.getMainLooper()).post() {
-                if (playerNotificationService.currentPlayer.isPlaying) {
-                  // Set auto sleep timer if enabled and within start/end time
-                  playerNotificationService.sleepTimerManager.checkAutoSleepTimer()
-
-                  // Only sync with server on unmetered connection every 15s OR sync with server if
-                  // last sync time is >= 60s
-                  val shouldSyncServer =
-                          PlayerNotificationService.isUnmeteredNetwork ||
-                                  System.currentTimeMillis() - lastSyncTime >=
-                                          METERED_CONNECTION_SYNC_INTERVAL
-
-                  val currentTime = playerNotificationService.getCurrentTimeSeconds()
-                  if (currentTime > 0) {
-                    sync(shouldSyncServer, currentTime) { syncResult ->
-                      Log.d(tag, "Sync complete")
-
-                      currentPlaybackSession?.let { playbackSession ->
-                        MediaEventManager.saveEvent(playbackSession, syncResult)
-                      }
-                    }
-                  }
-                }
-              }
-            }
+    if (state.session == null) reset()
   }
 
   fun play(playbackSession: PlaybackSession) {
-    Log.d(tag, "play ${playbackSession.displayTitle}")
-    MediaEventManager.playEvent(playbackSession)
-
-    start(playbackSession)
+    if (playerNotificationService.currentPlaybackSession?.id != playbackSession.id) return
+    if (listeningTimerRunning && playbackSession.id == currentSessionId) return
+    cancelTimer()
+    if (playbackSession.id != currentSessionId) {
+      currentLocalMediaProgress = null
+      failedSyncs = 0
+    }
+    val owner = state.begin(playbackSession)
+    MediaEventManager.playEvent(owner)
+    lastSyncTime = System.currentTimeMillis()
+    val activeTimer = Timer("ListeningTimer", false)
+    timer = activeTimer
+    activeTimer.schedule(15000L, 15000L) {
+      main.post {
+        // Canceling a timer cannot retract a tick already posted to the main thread.
+        if (timer !== activeTimer || !state.owns(owner, playerNotificationService.currentPlaybackSession)) return@post
+        if (!playerNotificationService.currentPlayer.isPlaying) return@post
+        playerNotificationService.sleepTimerManager.checkAutoSleepTimer()
+        val shouldSyncServer = PlayerNotificationService.isUnmeteredNetwork ||
+          System.currentTimeMillis() - lastSyncTime >= METERED_CONNECTION_SYNC_INTERVAL
+        val position = playerNotificationService.getCurrentTimeSeconds()
+        if (position > 0) sync(shouldSyncServer, position) { result ->
+          MediaEventManager.saveEvent(owner, result)
+        }
+      }
+    }
   }
 
   fun stop(shouldSync: Boolean? = true, cb: () -> Unit) {
-    if (!listeningTimerRunning) {
+    val owner = currentPlaybackSession
+    if (!listeningTimerRunning || owner == null) {
       reset()
       return cb()
     }
-
-    listeningTimerTask?.cancel()
-    listeningTimerTask = null
-    listeningTimerRunning = false
-    Log.d(tag, "stop: Stopping listening for $currentDisplayTitle")
-
-    val currentTime =
-            if (shouldSync == true) playerNotificationService.getCurrentTimeSeconds() else 0.0
-    if (currentTime > 0) { // Current time should always be > 0 on stop
-      sync(true, currentTime) { syncResult ->
-        currentPlaybackSession?.let { playbackSession ->
-          MediaEventManager.stopEvent(playbackSession, syncResult)
-        }
-
-        reset()
-        cb()
-      }
-    } else {
-      currentPlaybackSession?.let { playbackSession ->
-        MediaEventManager.stopEvent(playbackSession, null)
-      }
-
-      reset()
+    cancelTimer()
+    val position = if (shouldSync == true) playerNotificationService.getCurrentTimeSeconds() else 0.0
+    fun complete(result: SyncResult?) {
+      MediaEventManager.stopEvent(owner, result)
+      if (currentPlaybackSession === owner) reset()
       cb()
     }
+    if (position > 0) sync(true, position, finalSave = true, cb = ::complete) else complete(null)
   }
 
   fun pause(cb: () -> Unit) {
     if (!listeningTimerRunning) return
-
-    listeningTimerTask?.cancel()
-    listeningTimerTask = null
-    listeningTimerRunning = false
-    Log.d(tag, "pause: Pausing progress syncer for $currentDisplayTitle")
-    Log.d(tag, "pause: Last sync time $lastSyncTime")
-
-    val currentTime = playerNotificationService.getCurrentTimeSeconds()
-    if (currentTime > 0) { // Current time should always be > 0 on pause
-      sync(true, currentTime) { syncResult ->
+    val owner = currentPlaybackSession ?: return
+    cancelTimer()
+    val position = playerNotificationService.getCurrentTimeSeconds()
+    fun complete(result: SyncResult?) {
+      if (currentPlaybackSession === owner) {
         lastSyncTime = 0L
-        Log.d(tag, "pause: Set last sync time 0 $lastSyncTime")
         failedSyncs = 0
-
-        currentPlaybackSession?.let { playbackSession ->
-          MediaEventManager.pauseEvent(playbackSession, syncResult)
-        }
-
-        cb()
       }
-    } else {
-      lastSyncTime = 0L
-      Log.d(tag, "pause: Set last sync time 0 $lastSyncTime (current time < 0)")
-      failedSyncs = 0
-
-      currentPlaybackSession?.let { playbackSession ->
-        MediaEventManager.pauseEvent(playbackSession, null)
-      }
-
+      MediaEventManager.pauseEvent(owner, result)
       cb()
     }
+    if (position > 0) sync(true, position, finalSave = true, cb = ::complete) else complete(null)
   }
 
   fun finished(cb: () -> Unit) {
     if (!listeningTimerRunning) return
-
-    listeningTimerTask?.cancel()
-    listeningTimerTask = null
-    listeningTimerRunning = false
-    Log.d(tag, "finished: Stopping listening for $currentDisplayTitle")
-
-    sync(true, currentPlaybackSession?.duration ?: 0.0) { syncResult ->
+    val owner = currentPlaybackSession ?: return
+    cancelTimer()
+    sync(true, owner.duration, finalSave = true) { result ->
+      MediaEventManager.finishedEvent(owner, result)
+      if (!state.owns(owner, playerNotificationService.currentPlaybackSession)) return@sync
       reset()
-
-      currentPlaybackSession?.let { playbackSession ->
-        MediaEventManager.finishedEvent(playbackSession, syncResult)
-      }
-
       cb()
     }
   }
 
   fun seek() {
-    currentPlaybackSession?.currentTime = playerNotificationService.getCurrentTimeSeconds()
-    Log.d(tag, "seek: $currentDisplayTitle, currentTime=${currentPlaybackSession?.currentTime}")
-
-    if (currentPlaybackSession == null) {
-      Log.e(tag, "seek: Playback session not set")
-      return
-    }
-
-    MediaEventManager.seekEvent(currentPlaybackSession!!, null)
+    val owner = currentPlaybackSession ?: return
+    if (!state.owns(owner, playerNotificationService.currentPlaybackSession)) return
+    owner.currentTime = playerNotificationService.getCurrentTimeSeconds()
+    MediaEventManager.seekEvent(owner, null)
   }
 
   // Preserve the server completion flag when applying a newer position to an open download.
@@ -225,102 +157,58 @@ class MediaProgressSyncer(
     }
   }
 
-  fun sync(shouldSyncServer: Boolean, currentTime: Double, cb: (SyncResult?) -> Unit) {
-    if (lastSyncTime <= 0) {
-      Log.e(tag, "Last sync time is not set $lastSyncTime")
-      return cb(null)
+  private fun sync(shouldSyncServer: Boolean, currentTime: Double, finalSave: Boolean = false, cb: (SyncResult?) -> Unit) {
+    val owner = currentPlaybackSession ?: return cb(null)
+    if (!state.owns(owner, playerNotificationService.currentPlaybackSession) || lastSyncTime <= 0) return cb(null)
+
+    val elapsed = System.currentTimeMillis() - lastSyncTime
+    // Even a sub-second handoff can follow a seek to a different chapter.
+    if (elapsed < 1000L && !finalSave) return cb(null)
+    val syncData = MediaProgressSyncData(elapsed.coerceAtLeast(0L) / 1000L, owner.duration, currentTime)
+    owner.syncData(syncData)
+    if (!owner.progress.isFinite()) return cb(null)
+
+    // Keep the request immutable while the timer continues advancing the live session.
+    val sent = owner.clone()
+    DeviceManager.dbManager.savePlaybackSession(sent)
+    val details = "(title: \"${sent.displayTitle}\") (currentTime: $currentTime) (session id: ${sent.id})"
+    if (sent.isLocal) {
+      saveLocalProgress(sent)
+      lastSyncTime = System.currentTimeMillis()
+      AbsLogger.info(tag, "sync: Saved local progress $details")
     }
 
-    val diffSinceLastSync = System.currentTimeMillis() - lastSyncTime
-    if (diffSinceLastSync < 1000L) {
-      return cb(null)
-    }
-    val listeningTimeToAdd = diffSinceLastSync / 1000L
-
-    val syncData = MediaProgressSyncData(listeningTimeToAdd, currentPlaybackDuration, currentTime)
-    currentPlaybackSession?.syncData(syncData)
-
-    if (currentPlaybackSession?.progress?.isNaN() == true) {
-      Log.e(
-              tag,
-              "Current Playback Session invalid progress ${currentPlaybackSession?.progress} | Current Time: ${currentPlaybackSession?.currentTime} | Duration: ${currentPlaybackSession?.getTotalDuration()}"
-      )
-      return cb(null)
+    val sameServer = sent.serverConnectionConfigId != null && sent.serverConnectionConfigId == DeviceManager.serverConnectionConfigId
+    if (!shouldSyncServer || !DeviceManager.checkConnectivity(playerNotificationService) ||
+        sent.isLocal && (sent.libraryItemId.isNullOrEmpty() || !sameServer)) {
+      AbsLogger.info(tag, "sync: Not sending progress to server $details")
+      return cb(SyncResult(false, null, null))
     }
 
-    val hasNetworkConnection = DeviceManager.checkConnectivity(playerNotificationService)
-
-    // Save playback session to db (server linked sessions only)
-    //   Sessions are removed once successfully synced with the server
-    currentPlaybackSession?.let { DeviceManager.dbManager.savePlaybackSession(it) }
-
-    if (currentIsLocal) {
-      // Save local progress sync
-      currentPlaybackSession?.let {
-        saveLocalProgress(it)
-        lastSyncTime = System.currentTimeMillis()
-
-        Log.d(
-                tag,
-                "Sync local device current serverConnectionConfigId=${DeviceManager.serverConnectionConfig?.id}"
-        )
-        AbsLogger.info("MediaProgressSyncer", "sync: Saved local progress (title: \"$currentDisplayTitle\") (currentTime: $currentTime) (session id: ${it.id})")
-
-        // Local library item is linked to a server library item
-        // Send sync to server also if connected to this server and local item belongs to this
-        // server
-        val isConnectedToSameServer = it.serverConnectionConfigId != null && DeviceManager.serverConnectionConfig?.id == it.serverConnectionConfigId
-        if (hasNetworkConnection &&
-                        shouldSyncServer &&
-                        !it.libraryItemId.isNullOrEmpty() &&
-                        isConnectedToSameServer
-        ) {
-          apiHandler.sendLocalProgressSync(it) { syncSuccess, errorMsg ->
-            if (syncSuccess) {
-              failedSyncs = 0
-              playerNotificationService.alertSyncSuccess()
-              DeviceManager.dbManager.removePlaybackSession(it.id) // Remove session from db
-              AbsLogger.info("MediaProgressSyncer", "sync: Successfully synced local progress (title: \"$currentDisplayTitle\") (currentTime: $currentTime) (session id: ${it.id})")
-            } else {
-              failedSyncs++
-              if (failedSyncs == 2) {
-                playerNotificationService.alertSyncFailing() // Show alert in client
-                failedSyncs = 0
-              }
-              AbsLogger.error("MediaProgressSyncer", "sync: Local progress sync failed (count: $failedSyncs) (title: \"$currentDisplayTitle\") (currentTime: $currentTime) (session id: ${it.id}) (${DeviceManager.serverConnectionConfigName})")
-            }
-
-            cb(SyncResult(true, syncSuccess, errorMsg))
-          }
-        } else {
-          AbsLogger.info("MediaProgressSyncer", "sync: Not sending local progress to server (title: \"$currentDisplayTitle\") (currentTime: $currentTime) (session id: ${it.id}) (hasNetworkConnection: $hasNetworkConnection) (isConnectedToSameServer: $isConnectedToSameServer)")
-          cb(SyncResult(false, null, null))
-        }
-      }
-    } else if (hasNetworkConnection && shouldSyncServer) {
-      AbsLogger.info("MediaProgressSyncer", "sync: Sending progress sync to server (title: \"$currentDisplayTitle\") (currentTime: $currentTime) (session id: ${currentSessionId}) (${DeviceManager.serverConnectionConfigName})")
-
-      apiHandler.sendProgressSync(currentSessionId, syncData) { syncSuccess, errorMsg ->
-        if (syncSuccess) {
-          AbsLogger.info("MediaProgressSyncer", "sync: Successfully synced progress (title: \"$currentDisplayTitle\") (currentTime: $currentTime) (session id: ${currentSessionId}) (${DeviceManager.serverConnectionConfigName})")
-
-          failedSyncs = 0
-          playerNotificationService.alertSyncSuccess()
-          lastSyncTime = System.currentTimeMillis()
-          DeviceManager.dbManager.removePlaybackSession(currentSessionId) // Remove session from db
-        } else {
-          failedSyncs++
-          if (failedSyncs == 2) {
-            playerNotificationService.alertSyncFailing() // Show alert in client
+    fun complete(success: Boolean, error: String?) {
+      main.post {
+        // A late response may acknowledge its own queued snapshot, but must not
+        // reset another session's timer, retry count or sync indicator.
+        if (success) DeviceManager.dbManager.acknowledgePlaybackSession(sent)
+        if (state.owns(owner, playerNotificationService.currentPlaybackSession) && owner.matchesSavedProgress(sent)) {
+          if (success) {
+            failedSyncs = 0
+            playerNotificationService.alertSyncSuccess()
+            if (!sent.isLocal) lastSyncTime = System.currentTimeMillis()
+          } else if (++failedSyncs == 2) {
+            playerNotificationService.alertSyncFailing()
             failedSyncs = 0
           }
-          AbsLogger.error("MediaProgressSyncer", "sync: Progress sync failed (count: $failedSyncs) (title: \"$currentDisplayTitle\") (currentTime: $currentTime) (session id: $currentSessionId) (${DeviceManager.serverConnectionConfigName})")
         }
-        cb(SyncResult(true, syncSuccess, errorMsg))
+        if (success) AbsLogger.info(tag, "sync: Successfully synced progress $details")
+        else AbsLogger.error(tag, "sync: Progress sync failed $details")
+        cb(SyncResult(true, success, error))
       }
+    }
+    if (sent.isLocal) {
+      apiHandler.sendLocalProgressSync(sent, ::complete)
     } else {
-      AbsLogger.info("MediaProgressSyncer", "sync: Not sending progress to server (title: \"$currentDisplayTitle\") (currentTime: $currentTime) (session id: $currentSessionId) (${DeviceManager.serverConnectionConfigName}) (hasNetworkConnection: $hasNetworkConnection)")
-      cb(SyncResult(false, null, null))
+      apiHandler.sendProgressSync(sent.id, syncData, ::complete)
     }
   }
 
@@ -350,7 +238,8 @@ class MediaProgressSyncer(
   }
 
   fun reset() {
-    currentPlaybackSession = null
+    cancelTimer()
+    state.clear()
     currentLocalMediaProgress = null
     lastSyncTime = 0L
     Log.d(tag, "reset: Set last sync time 0 $lastSyncTime")

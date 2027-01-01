@@ -3,6 +3,7 @@ package com.audiobookshelf.app.managers
 import android.content.Context
 import android.util.Log
 import com.audiobookshelf.app.data.*
+import com.audiobookshelf.app.media.matchesSavedProgress
 import com.audiobookshelf.app.models.DownloadItem
 import com.audiobookshelf.app.plugins.AbsLog
 import com.audiobookshelf.app.plugins.AbsLogger
@@ -355,11 +356,15 @@ class DbManager {
     return Paper.book("mediaItemHistory").read(id)
   }
 
+  @Synchronized
   fun savePlaybackSession(playbackSession: PlaybackSession) {
     Paper.book("playbackSession").write(playbackSession.id, playbackSession)
   }
-  fun removePlaybackSession(playbackSessionId: String) {
-    Paper.book("playbackSession").delete(playbackSessionId)
+  @Synchronized
+  fun acknowledgePlaybackSession(sent: PlaybackSession) {
+    val queue = Paper.book("playbackSession")
+    val saved = queue.read<PlaybackSession>(sent.id) ?: return
+    if (saved.matchesSavedProgress(sent)) queue.delete(sent.id)
   }
   fun getPlaybackSessions(): List<PlaybackSession> {
     val sessions: MutableList<PlaybackSession> = mutableListOf()

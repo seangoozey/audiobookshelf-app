@@ -191,7 +191,6 @@ class ResumePlayer(private val service: PlayerNotificationService) {
   private fun finish(request: Request, session: PlaybackSession) {
     if (!isRequestValid(request)) return
     cancel()
-    service.mediaProgressSyncer.reset()
     service.preparePlayer(session, request.playWhenReady, service.mediaManager.getSavedPlaybackRate(), restoring = true)
   }
 }
