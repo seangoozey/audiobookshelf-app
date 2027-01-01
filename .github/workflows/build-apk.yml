@@ -55,17 +55,6 @@ jobs:
       - name: build Android app
         run: ./android/gradlew -p android :app:assembleDebug :app:assembleDebugAndroidTest
 
-      - name: Build pre-fix Android sources for a one-time negative control
-        run: |
-          old=c12f9805b42b5ebbc7b491b0596a259dbbee5d62
-          git fetch --depth=1 origin "$old"
-          cp android/app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/current.apk"
-          git restore --source="$old" --worktree -- android/app/src/main/java
-          ./android/gradlew -p android :app:assembleDebug
-          mv android/app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/old.apk"
-          git restore --worktree -- android/app/src/main/java
-          cp "$RUNNER_TEMP/current.apk" android/app/build/outputs/apk/debug/app-debug.apk
-
       - name: Enable hosted emulator acceleration
         run: sudo chmod 666 /dev/kvm
 
@@ -74,7 +63,16 @@ jobs:
         with:
           api-level: 30
           arch: x86_64
-          script: bash android/regression/emulator.sh
+          script: ./android/gradlew -p android :app:connectedDebugAndroidTest
+
+      - name: Save emulator test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-emulator-results
+          path: |
+            android/app/build/reports/androidTests/connected/
+            android/app/build/outputs/androidTest-results/connected/
 
       - name: rename apk
         working-directory: android/app/build/outputs/apk/debug/
